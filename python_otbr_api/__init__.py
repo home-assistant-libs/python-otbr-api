@@ -7,6 +7,7 @@ from http import HTTPStatus
 from typing import Any
 import json
 import logging
+import re
 
 import aiohttp
 import voluptuous as vol  # type: ignore[import]
@@ -29,6 +30,14 @@ PENDING_DATASET_DELAY_TIMER = 5 * 60 * 1000
 # the leader's verdict before it answers; a client that gives up sooner can
 # never receive that verdict. A longer client timeout is honoured as it is.
 PENDING_DATASET_TIMEOUT = 40
+
+# From this REST API version the router registers pending datasets with the
+# Thread leader (ot-br-posix#3582).
+_LEADER_REGISTRATION_API_VERSION = (0, 6, 0)
+# A semantic version; the patch number may be missing.
+_API_VERSION = re.compile(
+    r"(\d+)\.(\d+)(?:\.(\d+))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -779,3 +788,22 @@ class OTBR:  # pylint: disable=too-many-public-methods
         self._api_version = api_version
         _LOGGER.debug("Detected OTBR REST API version: %s", api_version)
         return api_version
+
+    async def registers_pending_dataset_with_leader(self) -> bool:
+        """Return whether pending datasets are registered with the Thread leader.
+
+        Such a router holds no copy of a pending dataset until the leader hands
+        it back. Compares the API version's major, minor and patch numbers,
+        ignoring a pre-release or build suffix. The version is the one
+        get_api_version cached, so a router updated since counts by its old
+        version until this OTBR object is recreated. Raises OTBRError for an
+        API version that cannot be parsed.
+        """
+        if (version := await self.get_api_version()) is None:
+            return False
+        if not isinstance(version, str) or not (
+            match := _API_VERSION.fullmatch(version)
+        ):
+            raise OTBRError(f"unexpected API version {version!r}")
+        parts = tuple(int(part or 0) for part in match.groups())
+        return parts >= _LEADER_REGISTRATION_API_VERSION
