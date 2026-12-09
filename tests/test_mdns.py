@@ -61,3 +61,9 @@ def test_decode_state_bitmap_error(encoded, error) -> None:
     """Test the TLV parser."""
     with pytest.raises(error):
         StateBitmap.from_bytes(encoded)
+
+
+def test_decode_state_bitmap_padding_error_message() -> None:
+    """Test the error for non-zero padding includes the data as hex."""
+    with pytest.raises(ValueError, match="Could not decode 'ff0001b1'"):
+        StateBitmap.from_bytes(b"\xff\x00\x01\xb1")
