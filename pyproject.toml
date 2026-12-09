@@ -16,7 +16,6 @@ dependencies = [
     "aiohttp",
     "bitstruct",
     "cryptography",
-    "typing_extensions",
     "voluptuous",
 ]
 
