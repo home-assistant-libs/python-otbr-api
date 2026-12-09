@@ -63,7 +63,7 @@ class StateBitmap:
             connection_mode,
         ) = bitstruct.unpack(STATE_BITMAP_FORMAT, data)
         if padding != 0:
-            raise ValueError(f"Could not decode '{data.hex}'")
+            raise ValueError(f"Could not decode '{data.hex()}'")
         return cls(
             connection_mode=ConnectionMode(connection_mode),
             thread_interface_status=ThreadInterfaceStatus(thread_if_status),
