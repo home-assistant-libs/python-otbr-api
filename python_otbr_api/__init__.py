@@ -321,7 +321,7 @@ class OTBR:  # pylint: disable=too-many-public-methods
 
         try:
             return bytes.fromhex(await response.json())
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             raise OTBRError("unexpected API response") from exc
 
     async def set_enabled(self, enabled: bool) -> None:
@@ -605,7 +605,7 @@ class OTBR:  # pylint: disable=too-many-public-methods
 
         try:
             return bytes.fromhex(await response.json())
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             raise OTBRError("unexpected API response") from exc
 
     async def get_ephemeral_key_enabled(self) -> bool:
@@ -674,7 +674,7 @@ class OTBR:  # pylint: disable=too-many-public-methods
             return EphemeralKeyStatus(
                 state=EphemeralKeyState(data["state"]), port=data["port"]
             )
-        except (ValueError, KeyError) as exc:
+        except (ValueError, KeyError, TypeError) as exc:
             raise OTBRError("unexpected API response") from exc
 
     async def activate_ephemeral_key(
@@ -715,7 +715,7 @@ class OTBR:  # pylint: disable=too-many-public-methods
         try:
             data = await response.json()
             return EphemeralKeyActivationResult(tap=data["tap"], port=data["port"])
-        except (ValueError, KeyError) as exc:
+        except (ValueError, KeyError, TypeError) as exc:
             raise OTBRError("unexpected API response") from exc
 
     async def deactivate_ephemeral_key(self) -> None:
@@ -752,9 +752,12 @@ class OTBR:  # pylint: disable=too-many-public-methods
             raise OTBRError(f"unexpected http status {response.status}")
 
         try:
-            return await response.json()
+            version = await response.json()
         except ValueError as exc:
             raise OTBRError("unexpected API response") from exc
+        if not isinstance(version, str):
+            raise OTBRError("unexpected API response")
+        return version
 
     async def get_api_version(self) -> str | None:
         """Get the OTBR REST API's semantic version.

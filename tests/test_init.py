@@ -1,6 +1,7 @@
 """Tests for version detection and the camelCase wire format."""
 
 from http import HTTPStatus
+import json
 from typing import Any
 
 import pytest
@@ -174,3 +175,36 @@ async def test_create_active_dataset_camel_wire(
         "networkName": "OpenThread HA",
         "channel": 15,
     }
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "http_method", "body"),
+    [
+        ("get_border_agent_id", "/node/ba-id", "get", None),
+        ("get_border_agent_id", "/node/ba-id", "get", 1234),
+        ("get_extended_address", "/node/ext-address", "get", None),
+        ("get_extended_address", "/node/ext-address", "get", {}),
+        ("get_coprocessor_version", "/node/coprocessor/version", "get", None),
+        ("get_coprocessor_version", "/node/coprocessor/version", "get", {}),
+        ("get_ephemeral_key_status", "/node/ba-epskc/key", "get", None),
+        ("get_ephemeral_key_status", "/node/ba-epskc/key", "get", ["started", 1]),
+        ("activate_ephemeral_key", "/node/ba-epskc/key", "post", None),
+        ("activate_ephemeral_key", "/node/ba-epskc/key", "post", "123456789"),
+    ],
+)
+async def test_unexpected_json_type(
+    aioclient_mock: AiohttpClientMocker,
+    method: str,
+    path: str,
+    http_method: str,
+    body: Any,
+) -> None:
+    """Valid JSON of an unexpected type raises OTBRError, not TypeError."""
+    otbr = python_otbr_api.OTBR(
+        BASE_URL, aioclient_mock.create_session(), key_format=KeyFormat.CAMEL_CASE
+    )
+
+    aioclient_mock.request(http_method, f"{BASE_URL}{path}", text=json.dumps(body))
+
+    with pytest.raises(python_otbr_api.OTBRError, match="unexpected API response"):
+        await getattr(otbr, method)()
