@@ -32,7 +32,8 @@ class Timestamp:
             vol.Optional("authoritative"): bool,
             vol.Optional("seconds"): int,
             vol.Optional("ticks"): int,
-        }
+        },
+        extra=vol.ALLOW_EXTRA,
     )
 
     authoritative: bool | None = None
@@ -77,7 +78,8 @@ class SecurityPolicy:  # pylint: disable=too-many-instance-attributes
             vol.Optional("rotationTime"): int,
             vol.Optional("routers"): bool,
             vol.Optional("tobleLink"): bool,
-        }
+        },
+        extra=vol.ALLOW_EXTRA,
     )
 
     autonomous_enrollment: bool | None = None
@@ -150,7 +152,8 @@ class ActiveDataSet:  # pylint: disable=too-many-instance-attributes
             vol.Optional("panId"): int,
             vol.Optional("pskc"): str,
             vol.Optional("securityPolicy"): dict,
-        }
+        },
+        extra=vol.ALLOW_EXTRA,
     )
 
     active_timestamp: Timestamp | None = None
@@ -239,7 +242,8 @@ class PendingDataSet:  # pylint: disable=too-many-instance-attributes
             vol.Optional("activeDataset"): dict,
             vol.Optional("delay"): int,
             vol.Optional("pendingTimestamp"): dict,
-        }
+        },
+        extra=vol.ALLOW_EXTRA,
     )
 
     active_dataset: ActiveDataSet | None = None
