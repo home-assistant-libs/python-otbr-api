@@ -1,5 +1,8 @@
 """Test data models."""
 
+import pytest
+import voluptuous as vol  # type: ignore[import]
+
 import python_otbr_api
 
 ACTIVE_DATASET_CAMEL = {
@@ -48,3 +51,24 @@ def test_pending_dataset_from_json():
         python_otbr_api.Timestamp(),
     )
     assert result.as_json() == PENDING_CAMEL
+
+
+def test_from_json_ignores_unknown_keys():
+    """Test keys added by a newer border router do not fail the parsing."""
+    active_dataset = {
+        **ACTIVE_DATASET_CAMEL,
+        "activeTimestamp": {**ACTIVE_DATASET_CAMEL["activeTimestamp"], "new": 1},
+        "securityPolicy": {**ACTIVE_DATASET_CAMEL["securityPolicy"], "new": True},
+        "new": "value",
+    }
+    dataset = python_otbr_api.ActiveDataSet.from_json(active_dataset)
+    assert dataset.as_json() == ACTIVE_DATASET_CAMEL
+
+    pending = python_otbr_api.PendingDataSet.from_json({**PENDING_CAMEL, "new": 1})
+    assert pending.as_json() == PENDING_CAMEL
+
+
+def test_from_json_rejects_wrong_type():
+    """Test a known key with a value of the wrong type is still rejected."""
+    with pytest.raises(vol.Invalid):
+        python_otbr_api.ActiveDataSet.from_json({"channel": "15", "new": "value"})
