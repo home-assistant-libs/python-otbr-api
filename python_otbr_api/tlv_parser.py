@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import IntEnum
 import struct
@@ -85,6 +86,16 @@ class Channel(MeshcopTLVItem):
         self.channel = int.from_bytes(self.data, "big")
         if not self.channel:
             raise TLVError(f"invalid channel '{self.channel}'")
+
+    @classmethod
+    def from_channel(cls, channel: int) -> Channel:
+        """Construct a channel on channel page 0.
+
+        Raises TLVError if the channel doesn't fit the wire format.
+        """
+        if not 0 < channel < 2**16:
+            raise TLVError(f"invalid channel '{channel}'")
+        return cls(MeshcopTLVType.CHANNEL, struct.pack("!BH", 0, channel))
 
 
 @dataclass
@@ -171,6 +182,65 @@ class DelayTimer(MeshcopTLVItem):
         if not 0 <= delay < 2**32:
             raise TLVError(f"delay timer out of range: {delay}")
         return cls(MeshcopTLVType.DELAYTIMER, struct.pack("!L", delay))
+
+
+# Delay Timer bounds for a Pending Operational Dataset, in milliseconds.
+# Thread 1.4.1, section 8.11 (Parameters and Constants). The leader raises a
+# lower delay to DELAY_TIMER_MINIMAL, or to DELAY_TIMER_DEFAULT when the
+# Network Key changes (section 8.7.5.8, Leader Behavior).
+# DELAY_TIMER_EXTENDED is what the spec recommends to a Commissioner changing
+# the Network Key (section 8.7.4).
+DELAY_TIMER_MINIMAL = 30 * 1000
+DELAY_TIMER_DEFAULT = 5 * 60 * 1000
+DELAY_TIMER_EXTENDED = 8 * 60 * 60 * 1000
+MAX_DELAY_TIMER = 72 * 60 * 60 * 1000
+
+
+def _timestamp(item: MeshcopTLVItem | None) -> Timestamp | None:
+    """Return an item as a timestamp. Raises TLVError if it is not one."""
+    if item is None or isinstance(item, Timestamp):
+        return item
+    return Timestamp(MeshcopTLVType.ACTIVETIMESTAMP, item.data)
+
+
+def pending_dataset(
+    dataset: dict[MeshcopTLVType | int, MeshcopTLVItem],
+    delay: int,
+    newer_than: Iterable[MeshcopTLVItem | None] = (),
+) -> dict[MeshcopTLVType | int, MeshcopTLVItem]:
+    """Return a dataset stamped to be sent as a pending dataset.
+
+    The leader rejects a pending dataset without a pending timestamp ahead of
+    the one it stores, and without an active timestamp above the network's
+    unless the Network Key changes (Thread 1.4.1, section 8.7.5.8). newer_than
+    takes the active timestamps of the networks the dataset goes to or
+    replaces, None for a dataset without one. The active timestamp goes one
+    second above the newest of these and the dataset's own, keeping the ticks
+    and the authoritative flag of the dataset's own, and starts at one second
+    when there is none. The pending timestamp matches it. The delay, in
+    milliseconds, is written as given; DELAY_TIMER_DEFAULT and
+    DELAY_TIMER_EXTENDED are the spec's. Raises TLVError for a timestamp that
+    cannot be decoded or cannot go up.
+    """
+    own = _timestamp(dataset.get(MeshcopTLVType.ACTIVETIMESTAMP))
+    stamps = [
+        stamp
+        for stamp in (own, *(_timestamp(item) for item in newer_than))
+        if stamp is not None
+    ]
+    seconds = max((stamp.seconds for stamp in stamps), default=0) + 1
+    ticks, authoritative = (
+        (own.ticks, own.authoritative) if own is not None else (0, False)
+    )
+    pending = dict(dataset)
+    pending[MeshcopTLVType.ACTIVETIMESTAMP] = Timestamp.from_values(
+        MeshcopTLVType.ACTIVETIMESTAMP, seconds, ticks, authoritative
+    )
+    pending[MeshcopTLVType.PENDINGTIMESTAMP] = Timestamp.from_values(
+        MeshcopTLVType.PENDINGTIMESTAMP, seconds, ticks
+    )
+    pending[MeshcopTLVType.DELAYTIMER] = DelayTimer.from_milliseconds(delay)
+    return pending
 
 
 def _encode_item(item: MeshcopTLVItem) -> bytes:
