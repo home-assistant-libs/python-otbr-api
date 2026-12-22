@@ -8,6 +8,7 @@ from typing import Any
 import json
 import logging
 import re
+import warnings
 
 import aiohttp
 import voluptuous as vol  # type: ignore[import]
@@ -564,6 +565,13 @@ class OTBR:  # pylint: disable=too-many-public-methods
     ) -> None:
         """Change the channel
 
+        Deprecated: this builds the pending dataset through the JSON model
+        and sends no pending timestamp, so a border router that writes the
+        pending dataset locally (see registers_pending_dataset_with_leader)
+        does not register the change with the Thread leader.
+        Change the channel in the active dataset TLVs, stamp the result with
+        tlv_parser.pending_dataset and write it with set_pending_dataset_tlvs.
+
         The channel is changed by creating a new pending dataset based on the active
         dataset. If a pending dataset is already in place, create_pending_dataset
         refuses the write and raises PendingDatasetConflictError: stamping from the
@@ -574,6 +582,13 @@ class OTBR:  # pylint: disable=too-many-public-methods
         means the border router refused it, and PendingDatasetOutcomeUnknownError
         means the change may be on its way, not that it failed.
         """
+        warnings.warn(
+            "set_channel is deprecated, build the pending dataset with "
+            "tlv_parser.pending_dataset and write it with "
+            "set_pending_dataset_tlvs",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         if not 11 <= channel <= 26:
             raise OTBRError(f"invalid channel {channel}")
         if not (dataset := await self.get_active_dataset()):
