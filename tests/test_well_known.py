@@ -1,6 +1,7 @@
 """Tests for the /.well-known/thread/br-rest API discovery endpoint."""
 
 from http import HTTPStatus
+from typing import Any
 
 import pytest
 import python_otbr_api
@@ -154,3 +155,44 @@ async def test_registers_pending_dataset_with_leader_unparsable_version(
     )
     with pytest.raises(python_otbr_api.OTBRError):
         await _otbr(aioclient_mock).registers_pending_dataset_with_leader()
+
+
+@pytest.mark.parametrize(
+    "old_response",
+    [
+        {"status": HTTPStatus.NOT_FOUND},
+        {"json": WELL_KNOWN_JSON | {"api": {"version": "0.5.0", "base": "/api/"}}},
+    ],
+)
+async def test_registers_pending_dataset_with_leader_after_update(
+    aioclient_mock: AiohttpClientMocker, old_response: dict[str, Any]
+) -> None:
+    """A negative answer is not cached, so an updated router is recognized."""
+    url = f"{BASE_URL}/.well-known/thread/br-rest"
+    otbr = _otbr(aioclient_mock)
+
+    aioclient_mock.get(url, **old_response)
+    assert await otbr.registers_pending_dataset_with_leader() is False
+    assert await otbr.registers_pending_dataset_with_leader() is False
+    assert aioclient_mock.call_count == 2
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        url, json=WELL_KNOWN_JSON | {"api": {"version": "0.6.0", "base": "/api/"}}
+    )
+    assert await otbr.registers_pending_dataset_with_leader() is True
+    assert await otbr.get_api_version() == "0.6.0"
+
+
+async def test_registers_pending_dataset_with_leader_positive_runs_once(
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """A positive answer is cached, so repeated calls don't re-probe."""
+    aioclient_mock.get(
+        f"{BASE_URL}/.well-known/thread/br-rest",
+        json=WELL_KNOWN_JSON | {"api": {"version": "0.6.0", "base": "/api/"}},
+    )
+    otbr = _otbr(aioclient_mock)
+    assert await otbr.registers_pending_dataset_with_leader() is True
+    assert await otbr.registers_pending_dataset_with_leader() is True
+    assert aioclient_mock.call_count == 1
