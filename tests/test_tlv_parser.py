@@ -9,10 +9,12 @@ from python_otbr_api.tlv_parser import (
     MAX_DELAY_TIMER,
     Timestamp,
     Channel,
+    ChannelMask,
     DelayTimer,
     MeshcopTLVItem,
     MeshcopTLVType,
     NetworkName,
+    SecurityPolicy,
     TLVError,
     encode_tlv,
     parse_tlv,
@@ -152,13 +154,13 @@ def test_parse_tlv() -> None:
         MeshcopTLVType.MESHLOCALPREFIX: MeshcopTLVItem(
             MeshcopTLVType.MESHLOCALPREFIX, bytes.fromhex("fdad70bfe5aa15dd")
         ),
-        MeshcopTLVType.SECURITYPOLICY: MeshcopTLVItem(
+        MeshcopTLVType.SECURITYPOLICY: SecurityPolicy(
             MeshcopTLVType.SECURITYPOLICY, bytes.fromhex("02a0f7f8")
         ),
         MeshcopTLVType.ACTIVETIMESTAMP: Timestamp(
             MeshcopTLVType.ACTIVETIMESTAMP, bytes.fromhex("0000000000010000")
         ),
-        MeshcopTLVType.CHANNELMASK: MeshcopTLVItem(
+        MeshcopTLVType.CHANNELMASK: ChannelMask(
             MeshcopTLVType.CHANNELMASK, bytes.fromhex("0004001fffe0")
         ),
         189: MeshcopTLVItem(189, bytes.fromhex("abcdef")),
@@ -185,7 +187,7 @@ def test_parse_tlv_with_wakeup_channel() -> None:
         MeshcopTLVType.WAKEUP_CHANNEL: MeshcopTLVItem(
             MeshcopTLVType.WAKEUP_CHANNEL, bytes.fromhex("00000f")
         ),
-        MeshcopTLVType.CHANNELMASK: MeshcopTLVItem(
+        MeshcopTLVType.CHANNELMASK: ChannelMask(
             MeshcopTLVType.CHANNELMASK, bytes.fromhex("0004001fffc0")
         ),
         MeshcopTLVType.NETWORKNAME: NetworkName(
@@ -228,6 +230,92 @@ def test_parse_tlv_error(tlv, error, msg) -> None:
     """Test the TLV parser error handling."""
     with pytest.raises(error, match=msg):
         parse_tlv(tlv)
+
+
+@pytest.mark.parametrize(
+    ("data", "masks", "mask"),
+    [
+        # Channels 11 to 26 on channel page 0
+        ("0004001fffe0", {0: 0x07FFF800}, 0x07FFF800),
+        ("000400000001", {0: 0x80000000}, 0x80000000),
+        ("000480000000", {0: 0x00000001}, 0x00000001),
+        ("0004001fffe00204ffe00000", {0: 0x07FFF800, 2: 0x000007FF}, 0x07FFF800),
+        ("0204ffe00000", {2: 0x000007FF}, None),
+        ("00028000", {0: 0x0001}, 0x0001),
+        ("0000", {0: 0}, 0),
+        ("", {}, None),
+    ],
+)
+def test_channel_mask(data: str, masks: dict[int, int], mask: int | None) -> None:
+    """Test decoding a channel mask."""
+    channel_mask = parse_tlv(f"35{len(data) // 2:02x}{data}")[
+        MeshcopTLVType.CHANNELMASK
+    ]
+    assert isinstance(channel_mask, ChannelMask)
+    assert channel_mask.data == bytes.fromhex(data)
+    assert channel_mask.masks == masks
+    assert channel_mask.mask == mask
+
+
+@pytest.mark.parametrize("data", ["00", "0004001fff", "0004001fffe002"])
+def test_channel_mask_invalid_data(data: str) -> None:
+    """Test a truncated channel mask is rejected."""
+    with pytest.raises(TLVError, match=f"invalid channel mask '{data}'"):
+        parse_tlv(f"35{len(data) // 2:02x}{data}")
+
+
+def test_security_policy() -> None:
+    """Test decoding the security policy OpenThread creates a network with."""
+    security_policy = parse_tlv("0c0402a0f7f8")[MeshcopTLVType.SECURITYPOLICY]
+    assert isinstance(security_policy, SecurityPolicy)
+    assert security_policy.data == bytes.fromhex("02a0f7f8")
+    assert security_policy.rotation_time == 672
+    assert security_policy.obtain_network_key is True
+    assert security_policy.native_commissioning is True
+    assert security_policy.routers is True
+    assert security_policy.external_commissioning is True
+    assert security_policy.commercial_commissioning is False
+    assert security_policy.autonomous_enrollment is False
+    assert security_policy.network_key_provisioning is False
+    assert security_policy.to_ble_link is True
+    assert security_policy.non_ccm_routers is False
+    assert security_policy.version_threshold_for_routing == 0
+
+
+def test_security_policy_inverted_flags() -> None:
+    """Test decoding a security policy with every flag bit flipped."""
+    security_policy = parse_tlv("0c0400020803")[MeshcopTLVType.SECURITYPOLICY]
+    assert isinstance(security_policy, SecurityPolicy)
+    assert security_policy.rotation_time == 2
+    assert security_policy.obtain_network_key is False
+    assert security_policy.native_commissioning is False
+    assert security_policy.routers is False
+    assert security_policy.external_commissioning is False
+    assert security_policy.commercial_commissioning is True
+    assert security_policy.autonomous_enrollment is True
+    assert security_policy.network_key_provisioning is True
+    assert security_policy.to_ble_link is False
+    assert security_policy.non_ccm_routers is True
+    assert security_policy.version_threshold_for_routing == 3
+
+
+def test_security_policy_single_flags_byte() -> None:
+    """Test decoding a Thread 1.1 security policy, with one byte of flags."""
+    security_policy = parse_tlv("0c0302a0f7")[MeshcopTLVType.SECURITYPOLICY]
+    assert isinstance(security_policy, SecurityPolicy)
+    assert security_policy.rotation_time == 672
+    assert security_policy.routers is True
+    assert security_policy.commercial_commissioning is False
+    assert security_policy.to_ble_link is True
+    assert security_policy.non_ccm_routers is False
+    assert security_policy.version_threshold_for_routing == 0
+
+
+@pytest.mark.parametrize("data", ["", "02a0"])
+def test_security_policy_invalid_data(data: str) -> None:
+    """Test a security policy without flags is rejected."""
+    with pytest.raises(TLVError, match=f"invalid security policy '{data}'"):
+        parse_tlv(f"0c{len(data) // 2:02x}{data}")
 
 
 def test_timestamp_parsing_full_integrity() -> None:

@@ -99,6 +99,37 @@ class Channel(MeshcopTLVItem):
 
 
 @dataclass
+class ChannelMask(MeshcopTLVItem):
+    """Channel mask."""
+
+    masks: dict[int, int] = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Decode the mask of each channel page.
+
+        In a decoded mask, bit n is set if channel n is in the mask. On the
+        wire the bits are in reverse order, the first bit is channel 0.
+        """
+        self.masks = {}
+        pos = 0
+        while pos < len(self.data):
+            if pos + 2 > len(self.data):
+                raise TLVError(f"invalid channel mask '{self.data.hex()}'")
+            page, length = self.data[pos], self.data[pos + 1]
+            pos += 2
+            if pos + length > len(self.data):
+                raise TLVError(f"invalid channel mask '{self.data.hex()}'")
+            wire_bits = f"{int.from_bytes(self.data[pos : pos + length], 'big'):b}"
+            self.masks[page] = int(wire_bits.zfill(length * 8)[::-1] or "0", 2)
+            pos += length
+
+    @property
+    def mask(self) -> int | None:
+        """Return the mask of channel page 0, None if the page is absent."""
+        return self.masks.get(0)
+
+
+@dataclass
 class NetworkName(MeshcopTLVItem):
     """Network name."""
 
@@ -113,6 +144,50 @@ class NetworkName(MeshcopTLVItem):
 
     def __str__(self) -> str:
         return self.name
+
+
+@dataclass
+class SecurityPolicy(MeshcopTLVItem):  # pylint: disable=too-many-instance-attributes
+    """Security policy."""
+
+    rotation_time: int = field(init=False)
+    obtain_network_key: bool = field(init=False)
+    native_commissioning: bool = field(init=False)
+    routers: bool = field(init=False)
+    external_commissioning: bool = field(init=False)
+    commercial_commissioning: bool = field(init=False)
+    autonomous_enrollment: bool = field(init=False)
+    network_key_provisioning: bool = field(init=False)
+    to_ble_link: bool = field(init=False)
+    non_ccm_routers: bool = field(init=False)
+    version_threshold_for_routing: int = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Decode the rotation time in hours and the flags.
+
+        The flags are one byte up to Thread 1.1 and two bytes from Thread 1.2.
+        Flags of an absent second byte get the values OpenThread assumes for
+        them. Some flags are set on the wire when the feature is disabled.
+        """
+        if len(self.data) < 3:
+            raise TLVError(f"invalid security policy '{self.data.hex()}'")
+        self.rotation_time = int.from_bytes(self.data[:2], "big")
+        flags = self.data[2]
+        self.obtain_network_key = bool(flags & 0x80)
+        self.native_commissioning = bool(flags & 0x40)
+        self.routers = bool(flags & 0x20)
+        self.external_commissioning = bool(flags & 0x10)
+        self.commercial_commissioning = not flags & 0x04
+        self.autonomous_enrollment = not flags & 0x02
+        self.network_key_provisioning = not flags & 0x01
+        self.to_ble_link = True
+        self.non_ccm_routers = False
+        self.version_threshold_for_routing = 0
+        if len(self.data) > 3:
+            flags = self.data[3]
+            self.to_ble_link = bool(flags & 0x80)
+            self.non_ccm_routers = not flags & 0x40
+            self.version_threshold_for_routing = flags & 0x07
 
 
 @dataclass
@@ -262,18 +337,20 @@ def encode_tlv(items: dict[MeshcopTLVType | int, MeshcopTLVItem]) -> str:
     return result.hex()
 
 
+_ITEM_TYPES: dict[int, type[MeshcopTLVItem]] = {
+    MeshcopTLVType.ACTIVETIMESTAMP: Timestamp,
+    MeshcopTLVType.CHANNEL: Channel,
+    MeshcopTLVType.CHANNELMASK: ChannelMask,
+    MeshcopTLVType.DELAYTIMER: DelayTimer,
+    MeshcopTLVType.NETWORKNAME: NetworkName,
+    MeshcopTLVType.PENDINGTIMESTAMP: Timestamp,
+    MeshcopTLVType.SECURITYPOLICY: SecurityPolicy,
+}
+
+
 def _parse_item(tag: MeshcopTLVType | int, data: bytes) -> MeshcopTLVItem:
     """Parse a TLV encoded dataset item."""
-    if tag in (MeshcopTLVType.ACTIVETIMESTAMP, MeshcopTLVType.PENDINGTIMESTAMP):
-        return Timestamp(tag, data)
-    if tag == MeshcopTLVType.CHANNEL:
-        return Channel(tag, data)
-    if tag == MeshcopTLVType.DELAYTIMER:
-        return DelayTimer(tag, data)
-    if tag == MeshcopTLVType.NETWORKNAME:
-        return NetworkName(tag, data)
-
-    return MeshcopTLVItem(tag, data)
+    return _ITEM_TYPES.get(tag, MeshcopTLVItem)(tag, data)
 
 
 def parse_tlv(data: str) -> dict[MeshcopTLVType | int, MeshcopTLVItem]:
