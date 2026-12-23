@@ -533,6 +533,14 @@ def test_new_network_dataset() -> None:
     assert parse_tlv(encode_tlv(dataset)) == dataset
 
 
+def test_new_network_dataset_limits() -> None:
+    """Test the longest network name and the lowest PAN ID."""
+    dataset = new_network_dataset("ä" * 8, 11, 0)
+
+    assert dataset[MeshcopTLVType.NETWORKNAME].data == ("ä" * 8).encode()
+    assert dataset[MeshcopTLVType.PANID].data.hex() == "0000"
+
+
 def test_new_network_dataset_random_values() -> None:
     """Test two generated datasets share no random value."""
     first = new_network_dataset("OpenThread", 11)
@@ -564,6 +572,9 @@ def test_new_network_dataset_random_pan_id() -> None:
         ("", 15, None, "invalid network name ''"),
         ("a" * 17, 15, None, "invalid network name 'aaaaaaaaaaaaaaaaa'"),
         ("ä" * 9, 15, None, "invalid network name 'äääääääää'"),
+        ("home\n", 15, None, r"invalid network name 'home\\n'"),
+        ("home\x7f", 15, None, r"invalid network name 'home\\x7f'"),
+        ("home\ud800", 15, None, r"invalid network name 'home\\ud800'"),
         ("OpenThread", 10, None, "invalid channel '10'"),
         ("OpenThread", 27, None, "invalid channel '27'"),
         ("OpenThread", 15, -1, "invalid PAN ID '-1'"),

@@ -265,13 +265,19 @@ def new_network_dataset(
     and, unless given, the PAN ID are random. The active timestamp is one
     second, the channel mask covers the 2.4 GHz channels 11 to 26 and the
     security policy is OpenThread's default, like a network OpenThread creates
-    itself. Raises TLVError for a network name that is empty or longer than 16
-    bytes, a channel outside the channel mask or a PAN ID that is out of range
-    or the broadcast PAN ID.
+    itself. Raises TLVError for a network name that is empty, longer than 16
+    bytes, not encodable as UTF-8 or has an ASCII control character, a channel
+    outside the channel mask or a PAN ID that is out of range or the broadcast
+    PAN ID.
     """
-    name = network_name.encode()
-    if not 0 < len(name) <= _MAX_NETWORK_NAME_LENGTH:
-        raise TLVError(f"invalid network name '{network_name}'")
+    try:
+        name = network_name.encode()
+    except UnicodeEncodeError as err:
+        raise TLVError(f"invalid network name {network_name!r}") from err
+    if not 0 < len(name) <= _MAX_NETWORK_NAME_LENGTH or any(
+        byte < 0x20 or byte == 0x7F for byte in name
+    ):
+        raise TLVError(f"invalid network name {network_name!r}")
     if channel not in _CHANNELS_2_4_GHZ:
         raise TLVError(f"invalid channel '{channel}'")
     if pan_id is None:
@@ -292,7 +298,7 @@ def new_network_dataset(
         MeshcopTLVItem(MeshcopTLVType.PSKC, secrets.token_bytes(16)),
         MeshcopTLVItem(MeshcopTLVType.SECURITYPOLICY, _DEFAULT_SECURITY_POLICY),
     ]
-    return {item.tag: item for item in items}
+    return {item.tag: _parse_item(item.tag, item.data) for item in items}
 
 
 def _encode_item(item: MeshcopTLVItem) -> bytes:
