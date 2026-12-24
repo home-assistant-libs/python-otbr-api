@@ -255,6 +255,7 @@ class OTBR:  # pylint: disable=too-many-public-methods
         self._timeout = timeout
         self._key_format = key_format
         self._api_version: str | None | _UndefinedType = _UNDEFINED
+        self._registers_pending_dataset = False
 
     async def _maybe_detect_key_format(self) -> None:
         """Probe the OTBR REST API to determine the JSON key format."""
@@ -812,11 +813,17 @@ class OTBR:  # pylint: disable=too-many-public-methods
 
         Such a router holds no copy of a pending dataset until the leader hands
         it back. Compares the API version's major, minor and patch numbers,
-        ignoring a pre-release or build suffix. The version is the one
-        get_api_version cached, so a router updated since counts by its old
-        version until this OTBR object is recreated. Raises OTBRError for an
+        ignoring a pre-release or build suffix. Only a positive answer is
+        cached: otherwise the version is read again on the next call, so a
+        router updated in the meantime is recognized. Raises OTBRError for an
         API version that cannot be parsed.
         """
+        if self._registers_pending_dataset:
+            return True
+
+        # Drop a version cached by an earlier call, the router may have been
+        # updated since.
+        self._api_version = _UNDEFINED
         if (version := await self.get_api_version()) is None:
             return False
         if not isinstance(version, str) or not (
@@ -824,4 +831,5 @@ class OTBR:  # pylint: disable=too-many-public-methods
         ):
             raise OTBRError(f"unexpected API version {version!r}")
         parts = tuple(int(part or 0) for part in match.groups())
-        return parts >= _LEADER_REGISTRATION_API_VERSION
+        self._registers_pending_dataset = parts >= _LEADER_REGISTRATION_API_VERSION
+        return self._registers_pending_dataset
