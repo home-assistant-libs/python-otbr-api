@@ -392,7 +392,8 @@ async def test_set_channel(aioclient_mock: AiohttpClientMocker) -> None:
     }
 
     assert new_channel != DATASET_JSON["Channel"]
-    await otbr.set_channel(new_channel, 1234)
+    with pytest.deprecated_call(match="set_channel is deprecated"):
+        await otbr.set_channel(new_channel, 1234)
     assert aioclient_mock.call_count == 3
     assert aioclient_mock.mock_calls[0][0] == "GET"
     assert aioclient_mock.mock_calls[0][1].path == "/node/dataset/active"
@@ -424,7 +425,8 @@ async def test_set_channel_default_delay(aioclient_mock: AiohttpClientMocker) ->
     }
 
     assert new_channel != DATASET_JSON["Channel"]
-    await otbr.set_channel(new_channel)
+    with pytest.deprecated_call(match="set_channel is deprecated"):
+        await otbr.set_channel(new_channel)
     assert aioclient_mock.call_count == 3
     assert aioclient_mock.mock_calls[0][0] == "GET"
     assert aioclient_mock.mock_calls[0][1].path == "/node/dataset/active"
@@ -459,7 +461,8 @@ async def test_set_channel_no_timestamp(aioclient_mock: AiohttpClientMocker) -> 
     }
 
     assert new_channel != DATASET_JSON["Channel"]
-    await otbr.set_channel(new_channel)
+    with pytest.deprecated_call(match="set_channel is deprecated"):
+        await otbr.set_channel(new_channel)
     assert aioclient_mock.call_count == 3
     assert aioclient_mock.mock_calls[0][0] == "GET"
     assert aioclient_mock.mock_calls[0][1].path == "/node/dataset/active"
@@ -477,7 +480,8 @@ async def test_set_channel_invalid_channel(aioclient_mock: AiohttpClientMocker) 
     )
 
     with pytest.raises(python_otbr_api.OTBRError):
-        await otbr.set_channel(123)
+        with pytest.deprecated_call(match="set_channel is deprecated"):
+            await otbr.set_channel(123)
 
 
 async def test_set_channel_no_dataset(aioclient_mock: AiohttpClientMocker) -> None:
@@ -489,7 +493,8 @@ async def test_set_channel_no_dataset(aioclient_mock: AiohttpClientMocker) -> No
     aioclient_mock.get(f"{BASE_URL}/node/dataset/active", status=HTTPStatus.NO_CONTENT)
 
     with pytest.raises(python_otbr_api.OTBRError):
-        await otbr.set_channel(16)
+        with pytest.deprecated_call(match="set_channel is deprecated"):
+            await otbr.set_channel(16)
 
 
 async def test_set_channel_rejected_while_pending(
@@ -515,7 +520,8 @@ async def test_set_channel_rejected_while_pending(
     aioclient_mock.get(f"{BASE_URL}/node/dataset/pending", text=mock_response)
 
     with pytest.raises(python_otbr_api.PendingDatasetConflictError):
-        await otbr.set_channel(16)
+        with pytest.deprecated_call(match="set_channel is deprecated"):
+            await otbr.set_channel(16)
     assert not [call for call in aioclient_mock.mock_calls if call[0] == "PUT"]
     assert aioclient_mock.call_count == 2
 
