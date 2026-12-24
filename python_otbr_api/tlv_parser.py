@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import IntEnum
+import secrets
 import struct
 import logging
 
@@ -316,6 +317,63 @@ def pending_dataset(
     )
     pending[MeshcopTLVType.DELAYTIMER] = DelayTimer.from_milliseconds(delay)
     return pending
+
+
+# Channel mask of the 2.4 GHz channels 11 to 26: channel page 0, a mask length
+# of 4 bytes, and the mask with channel 0 as its first bit.
+_CHANNEL_MASK_2_4_GHZ = bytes.fromhex("0004001fffe0")
+_CHANNELS_2_4_GHZ = range(11, 27)
+# OpenThread's default security policy: a key rotation time of 672 hours, with
+# obtaining the network key, native commissioning, routers and external
+# commissioning enabled.
+_DEFAULT_SECURITY_POLICY = bytes.fromhex("02a0f7f8")
+_MAX_NETWORK_NAME_LENGTH = 16
+_PAN_ID_BROADCAST = 0xFFFF
+
+
+def new_network_dataset(
+    network_name: str, channel: int, pan_id: int | None = None
+) -> dict[MeshcopTLVType | int, MeshcopTLVItem]:
+    """Return a complete active dataset for a new Thread network.
+
+    The network key, the PSKc, the extended PAN ID, the mesh-local prefix
+    and, unless given, the PAN ID are random. The active timestamp is one
+    second, the channel mask covers the 2.4 GHz channels 11 to 26 and the
+    security policy is OpenThread's default, like a network OpenThread creates
+    itself. Raises TLVError for a network name that is empty, longer than 16
+    bytes, not encodable as UTF-8 or has an ASCII control character, a channel
+    outside the channel mask or a PAN ID that is out of range or the broadcast
+    PAN ID.
+    """
+    try:
+        name = network_name.encode()
+    except UnicodeEncodeError as err:
+        raise TLVError(f"invalid network name {network_name!r}") from err
+    if not 0 < len(name) <= _MAX_NETWORK_NAME_LENGTH or any(
+        byte < 0x20 or byte == 0x7F for byte in name
+    ):
+        raise TLVError(f"invalid network name {network_name!r}")
+    if channel not in _CHANNELS_2_4_GHZ:
+        raise TLVError(f"invalid channel '{channel}'")
+    if pan_id is None:
+        pan_id = secrets.randbelow(_PAN_ID_BROADCAST)
+    elif not 0 <= pan_id < _PAN_ID_BROADCAST:
+        raise TLVError(f"invalid PAN ID '{pan_id}'")
+    items: list[MeshcopTLVItem] = [
+        Timestamp.from_values(MeshcopTLVType.ACTIVETIMESTAMP, 1),
+        Channel.from_channel(channel),
+        MeshcopTLVItem(MeshcopTLVType.CHANNELMASK, _CHANNEL_MASK_2_4_GHZ),
+        MeshcopTLVItem(MeshcopTLVType.EXTPANID, secrets.token_bytes(8)),
+        MeshcopTLVItem(
+            MeshcopTLVType.MESHLOCALPREFIX, b"\xfd" + secrets.token_bytes(7)
+        ),
+        MeshcopTLVItem(MeshcopTLVType.NETWORKKEY, secrets.token_bytes(16)),
+        NetworkName(MeshcopTLVType.NETWORKNAME, name),
+        MeshcopTLVItem(MeshcopTLVType.PANID, struct.pack("!H", pan_id)),
+        MeshcopTLVItem(MeshcopTLVType.PSKC, secrets.token_bytes(16)),
+        MeshcopTLVItem(MeshcopTLVType.SECURITYPOLICY, _DEFAULT_SECURITY_POLICY),
+    ]
+    return {item.tag: _parse_item(item.tag, item.data) for item in items}
 
 
 def _encode_item(item: MeshcopTLVItem) -> bytes:

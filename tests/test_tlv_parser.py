@@ -1,5 +1,7 @@
 """Test the Thread TLV parser."""
 
+from unittest.mock import patch
+
 import pytest
 
 from python_otbr_api.tlv_parser import (
@@ -18,6 +20,7 @@ from python_otbr_api.tlv_parser import (
     TLVError,
     encode_tlv,
     parse_tlv,
+    new_network_dataset,
     pending_dataset,
 )
 
@@ -585,3 +588,90 @@ def test_pending_dataset_invalid_timestamp(own: bool) -> None:
         dataset[MeshcopTLVType.ACTIVETIMESTAMP] = invalid
     with pytest.raises(TLVError):
         pending_dataset(dataset, 1234, [] if own else [invalid])
+
+
+def test_new_network_dataset() -> None:
+    """Test generating the dataset of a new network."""
+    dataset = new_network_dataset("ha-thread-1234", 15, 0x1234)
+
+    assert list(dataset) == [
+        MeshcopTLVType.ACTIVETIMESTAMP,
+        MeshcopTLVType.CHANNEL,
+        MeshcopTLVType.CHANNELMASK,
+        MeshcopTLVType.EXTPANID,
+        MeshcopTLVType.MESHLOCALPREFIX,
+        MeshcopTLVType.NETWORKKEY,
+        MeshcopTLVType.NETWORKNAME,
+        MeshcopTLVType.PANID,
+        MeshcopTLVType.PSKC,
+        MeshcopTLVType.SECURITYPOLICY,
+    ]
+    assert dataset[MeshcopTLVType.ACTIVETIMESTAMP].data.hex() == "0000000000010000"
+    assert dataset[MeshcopTLVType.CHANNEL].data.hex() == "00000f"
+    assert dataset[MeshcopTLVType.CHANNELMASK].data.hex() == "0004001fffe0"
+    assert len(dataset[MeshcopTLVType.EXTPANID].data) == 8
+    mesh_local_prefix = dataset[MeshcopTLVType.MESHLOCALPREFIX].data
+    assert len(mesh_local_prefix) == 8
+    assert mesh_local_prefix[0] == 0xFD
+    assert len(dataset[MeshcopTLVType.NETWORKKEY].data) == 16
+    assert dataset[MeshcopTLVType.NETWORKNAME].data == b"ha-thread-1234"
+    assert dataset[MeshcopTLVType.PANID].data.hex() == "1234"
+    assert len(dataset[MeshcopTLVType.PSKC].data) == 16
+    assert dataset[MeshcopTLVType.SECURITYPOLICY].data.hex() == "02a0f7f8"
+    assert parse_tlv(encode_tlv(dataset)) == dataset
+
+
+def test_new_network_dataset_limits() -> None:
+    """Test the longest network name and the lowest PAN ID."""
+    dataset = new_network_dataset("ä" * 8, 11, 0)
+
+    assert dataset[MeshcopTLVType.NETWORKNAME].data == ("ä" * 8).encode()
+    assert dataset[MeshcopTLVType.PANID].data.hex() == "0000"
+
+
+def test_new_network_dataset_random_values() -> None:
+    """Test two generated datasets share no random value."""
+    first = new_network_dataset("OpenThread", 11)
+    second = new_network_dataset("OpenThread", 11)
+
+    for tag in (
+        MeshcopTLVType.EXTPANID,
+        MeshcopTLVType.MESHLOCALPREFIX,
+        MeshcopTLVType.NETWORKKEY,
+        MeshcopTLVType.PSKC,
+    ):
+        assert first[tag].data != second[tag].data
+
+
+def test_new_network_dataset_random_pan_id() -> None:
+    """Test the generated PAN ID is never the broadcast PAN ID."""
+    with patch(
+        "python_otbr_api.tlv_parser.secrets.randbelow", return_value=0xFFFE
+    ) as randbelow:
+        dataset = new_network_dataset("OpenThread", 26)
+
+    randbelow.assert_called_once_with(0xFFFF)
+    assert dataset[MeshcopTLVType.PANID].data.hex() == "fffe"
+
+
+@pytest.mark.parametrize(
+    ("network_name", "channel", "pan_id", "msg"),
+    [
+        ("", 15, None, "invalid network name ''"),
+        ("a" * 17, 15, None, "invalid network name 'aaaaaaaaaaaaaaaaa'"),
+        ("ä" * 9, 15, None, "invalid network name 'äääääääää'"),
+        ("home\n", 15, None, r"invalid network name 'home\\n'"),
+        ("home\x7f", 15, None, r"invalid network name 'home\\x7f'"),
+        ("home\ud800", 15, None, r"invalid network name 'home\\ud800'"),
+        ("OpenThread", 10, None, "invalid channel '10'"),
+        ("OpenThread", 27, None, "invalid channel '27'"),
+        ("OpenThread", 15, -1, "invalid PAN ID '-1'"),
+        ("OpenThread", 15, 0xFFFF, "invalid PAN ID '65535'"),
+    ],
+)
+def test_new_network_dataset_invalid(
+    network_name: str, channel: int, pan_id: int | None, msg: str
+) -> None:
+    """Test generating a dataset from values a network cannot have."""
+    with pytest.raises(TLVError, match=msg):
+        new_network_dataset(network_name, channel, pan_id)
